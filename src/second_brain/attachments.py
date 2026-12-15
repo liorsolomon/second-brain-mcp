@@ -68,7 +68,7 @@ def get_image(storage: Storage, path: str) -> ImageContent:
     digest = hashlib.sha256(data).hexdigest()
     if path != f"{ROOT}/{digest}.{ext}":
         raise StorageError("Attachment integrity check failed")
-    return ImageContent(type="image", data=base64.b64encode(data).decode("ascii"), mimeType=MIME_TYPES[ext])
+    return ImageContent(type="image", data=base64.b64encode(data).decode("ascii"), mime_type=MIME_TYPES[ext])
 
 
 def list_images(storage: Storage, after: str | None = None, limit: int = 50) -> dict:
