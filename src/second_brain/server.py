@@ -11,10 +11,12 @@ from typing import Annotated, Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from mcp.types import ImageContent
 from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from .attachments import MAX_BASE64, get_image, list_images, save_image
 from .auth import AllowlistMiddleware, build_auth_provider
 from .config import Settings
 from .logs import uvicorn_log_config
@@ -97,6 +99,27 @@ def build_server(settings: Settings | None = None, vault: Vault | None = None) -
     @mcp.custom_route("/health", methods=["GET"])
     async def health_check(_: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
+
+    # ------------------------------------------------------------------ attachments
+
+    @mcp.tool(annotations=RW)
+    def save_attachment(
+        content_base64: Annotated[str, Field(max_length=MAX_BASE64)],
+    ) -> dict[str, str | int]:
+        """Store a private PNG, JPEG or WebP image (up to 5 MiB). Returns a stable path and Obsidian embed.
+        Link the returned path from a note with a human-provided label; do not put image bytes in Markdown.
+        """
+        return guard(lambda: save_image(vault.storage, content_base64), write=True)()
+
+    @mcp.tool(annotations=RO)
+    def get_attachment(path: str) -> list[ImageContent]:
+        """Retrieve a saved image by its exact Attachments path as native MCP image content."""
+        return guard(lambda: [get_image(vault.storage, path)])()
+
+    @mcp.tool(annotations=RO)
+    def list_attachments(after: str | None = None, limit: int = 50) -> dict[str, Any]:
+        """List private image attachment paths, with a next_cursor for pagination."""
+        return guard(lambda: list_images(vault.storage, after, limit))()
 
     # ------------------------------------------------------------------ notes
 
