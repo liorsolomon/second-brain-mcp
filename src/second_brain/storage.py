@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
 from typing import Protocol
 
 
@@ -35,6 +36,10 @@ class Storage(Protocol):
     def write(self, path: str, content: str) -> str:
         """Write a note; returns its new version token (as `versions()` would report it)."""
         ...
+
+    def list_assets(self, prefix: str) -> list[str]: ...
+    def read_asset(self, path: str, max_bytes: int) -> bytes: ...
+    def write_asset(self, path: str, content: bytes, mime_type: str) -> None: ...
 
     def move(self, src: str, dst: str) -> None: ...
     def exists(self, path: str) -> bool: ...
@@ -81,6 +86,42 @@ class LocalStorage:
         tmp.write_text(content, encoding="utf-8")
         tmp.replace(p)
         return _stat_version(p)
+
+    def list_assets(self, prefix: str) -> list[str]:
+        root = self._abs(prefix)
+        if not root.is_dir():
+            return []
+        return sorted(
+            p.relative_to(self.root).as_posix()
+            for p in root.iterdir()
+            if p.is_file() and not p.is_symlink() and not p.name.startswith(".")
+        )
+
+    def read_asset(self, path: str, max_bytes: int) -> bytes:
+        p = self._abs(path)
+        if not p.is_file():
+            raise StorageError("Attachment not found")
+        with p.open("rb") as f:
+            data = f.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise StorageError("Attachment exceeds size limit")
+        return data
+
+    def write_asset(self, path: str, content: bytes, mime_type: str) -> None:
+        p = self._abs(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # Publish atomically without replacing an existing content-addressed object.
+        with NamedTemporaryFile(dir=p.parent, prefix=".asset-", delete=False) as tmp:
+            temp_path = Path(tmp.name)
+            try:
+                tmp.write(content)
+                tmp.close()
+                try:
+                    p.hardlink_to(temp_path)
+                except FileExistsError:
+                    pass
+            finally:
+                temp_path.unlink(missing_ok=True)
 
     def move(self, src: str, dst: str) -> None:
         s, d = self._abs(src), self._abs(dst)
@@ -140,6 +181,48 @@ class S3Storage:
             **extra,
         )
         return resp["ETag"]
+
+    def list_assets(self, prefix: str) -> list[str]:
+        out: list[str] = []
+        root = self._key(prefix).rstrip("/") + "/"
+        paginator = self.s3.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=root):
+            for obj in page.get("Contents", []):
+                rel = obj["Key"][len(self.prefix) :]
+                if "/" not in rel[len(prefix.rstrip("/")) + 1 :]:
+                    out.append(rel)
+        return sorted(out)
+
+    def read_asset(self, path: str, max_bytes: int) -> bytes:
+        try:
+            obj = self.s3.get_object(Bucket=self.bucket, Key=self._key(path))
+        except self.s3.exceptions.NoSuchKey as e:
+            raise StorageError("Attachment not found") from e
+        body = obj["Body"]
+        try:
+            if obj["ContentLength"] > max_bytes:
+                raise StorageError("Attachment exceeds size limit")
+            data = body.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise StorageError("Attachment exceeds size limit")
+            return data
+        finally:
+            body.close()
+
+    def write_asset(self, path: str, content: bytes, mime_type: str) -> None:
+        extra = {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": self.kms_key_id} if self.kms_key_id else {}
+        try:
+            self.s3.put_object(
+                Bucket=self.bucket,
+                Key=self._key(path),
+                Body=content,
+                ContentType=mime_type,
+                IfNoneMatch="*",
+                **extra,
+            )
+        except self.s3.exceptions.ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("412", "PreconditionFailed"):
+                raise
 
     def move(self, src: str, dst: str) -> None:
         if self.exists(dst):
