@@ -32,6 +32,30 @@ flowchart LR
 | `archive` | the only "delete": moves to `Archive/` | | |
 | `health` | broken links, orphans, inbox, stale projects | `activity` | what occupied your time: trends in topics, notes, people, projects |
 
+
+### Private image attachments
+
+The same vault can store PNG, JPEG and WebP images (up to 5 MiB each) alongside Markdown.
+Attachments are content-addressed under `Attachments/`, deduplicated by SHA-256, and
+excluded from note indexing. They use the existing private storage and MCP authorization;
+no public image URL or separate database is required.
+
+| Tool | Purpose |
+|---|---|
+| `save_attachment(content_base64)` | Store an image from standard base64; returns its stable path, hash, MIME type, size and Obsidian embed. |
+| `get_attachment(path)` | Retrieve the exact path as native MCP image content. |
+| `list_attachments(after?, limit?)` | Discover saved image paths; use the returned next_cursor for pagination. |
+
+To associate an image with a person or project, add the returned embed to the relevant
+note using `patch`, with a descriptive label supplied by the user or source.
+For example, `![[Attachments/<sha256>.jpg]]` embeds a saved photo in Obsidian.
+Only use labeled images for person references; never infer a person's identity from a face.
+Do not put base64 payloads in Markdown. The caller must supply the image bytes; this feature
+does not download arbitrary URLs or import WhatsApp messages. Image format checks verify
+signatures and size, not full decoding. Client rendering support varies; verify the
+image in the intended MCP client after deployment. PDFs and other formats are not included
+in this initial feature.
+
 ### Activity stats
 With a Postgres database configured, the server records one small event per tool call: which notes were touched, and the tags, projects, people and organizations in their frontmatter. Never note contents. Ask Claude for a retrospective ("what took my time this quarter?") and it calls `activity`, which returns aggregates only: a weekly or monthly time series, top topics/notes/people/projects with the trend against the previous period, new notes, interactions by person, and what went quiet. Each bucket also splits its score across the period's top topics (`by_topic`), ready for a stacked "where my attention went" chart.
 
