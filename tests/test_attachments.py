@@ -38,7 +38,7 @@ def test_roundtrip_and_dedup(storage):
     assert list_images(storage) == {"paths": [path], "next_cursor": None}
     image = get_image(storage, path)
     assert image.type == "image"
-    assert image.mimeType == "image/png"
+    assert image.mime_type == "image/png"
     assert image.data == PNG
     assert storage.read("Example.md") == "# Example"
     if isinstance(storage, S3Storage):
@@ -98,6 +98,6 @@ async def test_mcp_image_roundtrip(vault):
         images = [block for block in result.content if block.type == "image"]
         assert len(images) == 1
         assert images[0].data == PNG
-        assert images[0].mimeType == "image/png"
+        assert images[0].mime_type == "image/png"
         with pytest.raises(ToolError, match="Invalid attachment path"):
             await client.call_tool("get_attachment", {"path": "../Example.md"})
