@@ -1,0 +1,34 @@
+# Search eval cases for the example vault: `uv run second-brain-eval examples/search-evals.yaml`.
+# Each case is a query and the notes a good search should return for it (see src/second_brain/evals.py).
+# Keep cases about your own notes in your vault, not here.
+
+- query: Dana
+  expect: [Dana Rivers]
+- query: Sam
+  expect: [Sam Okafor]
+- query: who is the CTO at Acme
+  expect: [Sam Okafor]
+- query: who introduced me to Dana
+  expect: [Priya Nair]
+- query: angel investor
+  expect: [Priya Nair]
+- query: marathon training
+  expect: [Dana Rivers]
+- query: warehouse robot go-to-market plan
+  expect: [Robot Launch]
+- query: launches
+  expect: [Robot Launch, 2026-01-05 Robot Launch kickoff]
+- query: what did we decide about pilot warehouses
+  expect: [2026-01-05 Robot Launch kickoff]
+- query: pricing proposal
+  expect: [Robot Launch, 2026-01-05 Robot Launch kickoff]
+- query: Acme
+  type: organization
+  expect: [Acme Robotics]
+- query: meetings with Dana
+  type: meeting
+  expect: [2026-01-05 Robot Launch kickoff]
+- query: remote server over HTTPS with OAuth
+  expect: [MCP Transports]
+- query: stdio transport
+  expect: [MCP Transports]

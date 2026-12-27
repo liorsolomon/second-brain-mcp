@@ -23,7 +23,7 @@ flowchart LR
 | Notes | | People | |
 |---|---|---|---|
 | `context` | session start: rules, Home, relevant notes, follow-ups | `person` | full profile, connections, log, meetings, mentions |
-| `search` | keywords over names, frontmatter and content | `upsert_person` | create/update; matches aliases to avoid duplicates |
+| `search` | ranked search over names, aliases, frontmatter and content | `upsert_person` | create/update; matches aliases to avoid duplicates |
 | `read` | one or more notes | `log_interaction` | Meeting note + each attendee's Log + Daily |
 | `capture` | quick note to the Inbox | `connect` | relationship, written both ways (`reports_to` ↔ `manages`, …) |
 | `write` / `patch` | create / targeted edit | `who_knows` | people at an org; connection path to someone |
@@ -63,6 +63,22 @@ The **`retrospective`** prompt turns that into a one-click visual report: KPI ca
 
 Repeated reads of the same note within 30 minutes count once, and routine calls (`context`, `health`, `follow_ups_due`) aren't recorded. On by default when a database is configured; `SB_STATS=off` turns it off. See [SECURITY.md](SECURITY.md#activity-stats) for what's stored.
 
+### Search
+`search`, and the relevant notes `context` returns, rank notes best match first. With a Postgres database configured, the server keeps a search index there. Each note is split at its headings, its name, aliases and frontmatter count for more than its body, and its `[[links]]` are recorded. A note is indexed again only when its file changes, so edits made in Obsidian show up too (within `SB_LISTING_TTL_SECONDS`). Ranking works like this:
+- Rare words count for more than common ones. English words are stemmed ("launches" finds "launch"); other languages match as written.
+- A note whose name or alias is the whole query comes first, and notes named in the query get a boost.
+- Notes many others link to, and recently updated notes, get small boosts. Notes in `Archive/` rank lower.
+
+Without a database, with `SB_SEARCH_INDEX=off`, or while the database is unreachable, search falls back to in-memory keyword matching. The index is derived data: drop its tables and it rebuilds on the next search. It does hold note text, so read [SECURITY.md](SECURITY.md#search-index) first.
+
+To check that a change to search actually helps, `second-brain-eval` scores keyword search and the index on queries with known answers (hit@1, recall@5, MRR):
+
+```bash
+uv run second-brain-eval examples/search-evals.yaml --database-url postgresql://localhost/scratch
+```
+
+Keep cases about your own notes in a vault note, in a `yaml` code block, and run it with `--note "<note name>"`. See [`evals.py`](src/second_brain/evals.py) for the format.
+
 ## Vault format
 PARA folders plus `People/`, `Organizations/`, `Meetings/`, `Daily/` and `00-Inbox/`. YAML frontmatter on every note, and `[[wikilinks]]` by bare name. See [`examples/vault`](examples/vault) (all fictional): copy it to start your own vault, and edit its `CLAUDE.md` to change the rules Claude follows.
 
@@ -81,7 +97,8 @@ claude mcp add second-brain -e SB_VAULT_PATH="$PWD/examples/vault" -- uv --direc
 
 ## Roadmap
 - [x] Activity stats: what occupies your time, as aggregates Claude can chart
-- [ ] Semantic search: heading-level chunks, pgvector + full-text, merged by rank, with frontmatter filters
+- [x] Ranked full-text search: heading-level chunks in Postgres, rare-word weighting, exact names first, backlink and recency boosts, an eval tool
+- [ ] Semantic search: embeddings in pgvector, merged with full-text search by rank
 - [ ] `/brain` skill and MCP prompts for the session routine, weekly review and retrospectives (see [always-on.md](docs/always-on.md#5-optional-a-skill-for-the-playbook))
 - [ ] Persistent OAuth client storage (survives restarts)
 - [ ] Optional field-level encryption for contact details

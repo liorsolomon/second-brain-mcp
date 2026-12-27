@@ -67,6 +67,9 @@ The `activity` tool shows what has occupied your time (topics, notes, people, pr
 
 To turn stats off, set `SB_STATS=off`. What gets stored, and what never does, is in [SECURITY.md](../SECURITY.md#activity-stats).
 
+### Search index
+With the same database, `search` and `context` use a ranked full-text index. There's nothing else to set up. At startup the logs show `Search: ranked full-text index in Postgres`. The first search after the index is created builds it (`search index: N notes indexed` in the logs) and can take a few seconds. After that, only changed notes are indexed again. The index stores note text, so read [SECURITY.md](../SECURITY.md#search-index) first. `SB_SEARCH_INDEX=off` turns it off.
+
 ## 3. Connect Claude
 - **Claude.ai** (web, desktop, mobile): Settings → Connectors → **Add custom connector** → URL `https://<domain>/mcp`. Sign in with your allowlisted Google account.
 - **Claude Code** (any computer):

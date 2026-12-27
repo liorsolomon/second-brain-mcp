@@ -19,12 +19,13 @@ from starlette.responses import JSONResponse
 from .attachments import MAX_BASE64, get_image, list_images, save_image
 from .auth import AllowlistMiddleware, build_auth_provider
 from .config import Settings
+from .index import build_index
 from .logs import uvicorn_log_config
 from .people import CONTACT_FIELDS, People
 from .prompts import retrospective_prompt
 from .stats import Focus, GroupBy, StatsMiddleware, StatsStore, aggregate, build_recorder, parse_period
 from .storage import LocalStorage, S3Storage, StorageError, clean_path
-from .vault import FOLDERS, Vault, VaultError, wikilink
+from .vault import FOLDERS, SearchHit, Vault, VaultError, wikilink
 
 log = logging.getLogger("second_brain")
 
@@ -58,7 +59,16 @@ def build_server(settings: Settings | None = None, vault: Vault | None = None) -
     settings = settings or Settings()
     vault = vault or Vault(build_storage(settings), listing_ttl=settings.listing_ttl_seconds)
     people = People(vault)
+    index = build_index(settings)
     lock = threading.RLock()
+
+    def find(query: str, limit: int, note_type: str | None = None, tag: str | None = None) -> list[SearchHit]:
+        """Ranked index search, or keyword search when there's no index or its database is down."""
+        if index is not None:
+            hits = index.search(vault, query, limit, note_type, tag)
+            if hits is not None:
+                return hits
+        return vault.search(query, limit, note_type, tag)
 
     def snapshot(refs: list[str]) -> list[tuple[str, dict[str, Any]]]:
         """Paths and frontmatter of the notes an activity event refers to (recorder thread)."""
@@ -135,7 +145,7 @@ def build_server(settings: Settings | None = None, vault: Vault | None = None) -
                 if n:
                     out[name.lower()] = n.body
             if topic:
-                out["relevant"] = [asdict(h) for h in vault.search(topic, limit=8)]
+                out["relevant"] = [asdict(h) for h in find(topic, 8)]
             out["follow_ups_due"] = people.follow_ups_due(7)
             return out
 
@@ -150,8 +160,8 @@ def build_server(settings: Settings | None = None, vault: Vault | None = None) -
         tag: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Search notes by keywords across names, frontmatter and content."""
-        return guard(lambda: [asdict(h) for h in vault.search(query, min(limit, 50), type, tag)])()
+        """Search notes across names, aliases, frontmatter and content; best matches first."""
+        return guard(lambda: [asdict(h) for h in find(query, min(limit, 50), type, tag)])()
 
     @mcp.tool(annotations=RO)
     def read(

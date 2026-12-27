@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("SB_DATABASE_URL", "DATABASE_URL", "database_url")
     )
+    # Search index: every note's text, chunked at headings, plus its links, kept in that same Postgres
+    # database for ranked full-text search (see SECURITY.md). On by default when a database is
+    # configured; SB_SEARCH_INDEX=off (or no database) uses in-memory keyword search instead.
+    search_index: bool = True
     stats_retention_days: int = Field(default=730, ge=1)
     # Store the text of `search` queries. Off by default: queries can be more revealing than note paths.
     stats_log_queries: bool = False
