@@ -161,6 +161,10 @@ class Vault:
         return note
 
     def notes(self) -> list[Note]:
+        return [n for n, _ in self.versioned_notes()]
+
+    def versioned_notes(self) -> list[tuple[Note, str]]:
+        """Every note (Templates excluded) with the version token of the file it was parsed from."""
         versions = self._versions()
         missing = [p for p, v in versions.items() if self._cache.get(p, ("",))[0] != v]
         if len(missing) > 1:
@@ -168,7 +172,7 @@ class Vault:
             with ThreadPoolExecutor(max_workers=min(READ_WORKERS, len(missing))) as pool:
                 for path, text in zip(missing, pool.map(self.storage.read, missing), strict=True):
                     self._cache[path] = (versions[path], Note.parse(path, text))
-        return [self._get(p, v) for p, v in sorted(versions.items()) if not p.startswith("Templates/")]
+        return [(self._get(p, v), v) for p, v in sorted(versions.items()) if not p.startswith("Templates/")]
 
     def resolve(self, name_or_path: str) -> Note | None:
         """Find a note by path, file name, or frontmatter alias (case-insensitive)."""

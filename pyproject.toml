@@ -15,10 +15,12 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.0",
     "python-frontmatter>=1.3.0",
+    "pyyaml>=6.0",
 ]
 
 [project.scripts]
 second-brain-mcp = "second_brain.server:main"
+second-brain-eval = "second_brain.evals:main"
 
 [project.urls]
 Repository = "https://github.com/liorsolomon/second-brain-mcp"

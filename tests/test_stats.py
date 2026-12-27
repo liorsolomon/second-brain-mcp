@@ -35,7 +35,13 @@ TEST_DB = os.environ.get("SB_TEST_DATABASE_URL")
 
 
 def settings(**kw) -> Settings:
-    base = {"transport": "stdio", "auth": "none", "stats": True, "database_url": "postgresql://unused/db"}
+    base = {
+        "transport": "stdio",
+        "auth": "none",
+        "stats": True,
+        "search_index": False,
+        "database_url": "postgresql://unused/db",
+    }
     return Settings(_env_file=None, **(base | kw))  # type: ignore[call-arg]
 
 

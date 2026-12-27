@@ -16,7 +16,7 @@ Use GitHub's **private vulnerability reporting** (Security tab → "Report a vul
 - **Credentials:** the server and Obsidian sync each get their own IAM user, limited to one bucket and one key, so either can be revoked alone. Neither can delete object versions. Access keys are created outside Terraform, so they never appear in state.
 - **Prompt injection:** note contents are returned as data. The server tells clients not to follow instructions found in notes, not to send note contents (especially contact details) to other tools or recipients unasked, and no tool can destroy data. As defence in depth against a hijacked client harvesting contact details in bulk, the `read` tool omits `email`/`phone` frontmatter and `search` snippets mask email addresses; a single person's full contact details come only from the intentional `person` lookup. This does not stop a client that has been told to read notes one by one — see "Out of scope".
 - **Logs** record tool and method names, never note contents. HTTP access logs drop query strings, so OAuth codes, state and transaction IDs never reach the hosting provider's logs.
-- **Activity stats:** see below.
+- **Activity stats** and the **search index:** see below.
 - **Container:** the server runs as an unprivileged user (uid 10001) with `no_new_privs`; the app code is read-only to it. The entrypoint runs as root only to hand the OAuth storage directory to that user.
 
 ## Activity stats
@@ -28,6 +28,14 @@ When a Postgres database is configured (`SB_DATABASE_URL`, or `DATABASE_URL` fro
 What is **not** stored: note contents, tool arguments, and, by default, search text. `SB_STATS_LOG_QUERIES=true` stores search queries (truncated to 200 characters); leave it off unless you want them, since queries can reveal more than paths. Failed calls and routine tools (`context`, `health`, `follow_ups_due`, `activity`) aren't recorded.
 
 Events older than `SB_STATS_RETENTION_DAYS` (default 730) are deleted at startup and daily. The `activity` tool only returns aggregates, never raw events, and sits behind the same login and allowlist as every other tool. On Railway, connect over the private network (`postgres.railway.internal`, via `${{Postgres.DATABASE_URL}}`) and don't give the database a public TCP proxy. The database URL is a secret: it's never logged. Recording runs on a background thread, so a database outage drops events (with a warning in the logs) but never fails or slows a tool call. To erase the history, `TRUNCATE activity_events` or delete the database; `SB_STATS=off` stops recording and hides the tool.
+
+## Search index
+When a database is configured and `SB_SEARCH_INDEX` isn't `off`, search uses a full-text index kept in three tables: `search_notes` (path, storage version, name, type, tags and `updated` date), `search_chunks` (each note's name, aliases and frontmatter, and the text of each heading section) and `search_links` (each note's outgoing `[[links]]`). Unlike activity stats, **this is a second copy of your note text**, held in the database as well as in S3:
+- Not indexed: `email` and `phone` frontmatter, and dates (`created`, `updated`, `date`, `follow_up`, `last_contact`). Email addresses in note text are masked as `[email]` before indexing. Everything else, including any phone number written in a note's body, is stored as written.
+- The database isn't covered by the bucket's KMS key, versioning or CloudTrail. On Railway, reach it over the private network only, as for stats, and don't give it a public TCP proxy.
+- Archived notes are indexed like any other note, since they're still in the vault. Search queries aren't stored by the index.
+- It's derived data. `DROP TABLE search_links, search_chunks, search_notes` (or deleting the database) erases it, and `SB_SEARCH_INDEX=off` stops the server from writing it. Search then falls back to in-memory keyword matching.
+- `second-brain-eval` syncs the index into whatever database it's given. Point it at a scratch database, not production.
 
 ## Out of scope
 - Anything a connected AI client does with notes it was allowed to read.
