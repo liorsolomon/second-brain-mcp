@@ -65,7 +65,7 @@ Repeated reads of the same note within 30 minutes count once, and routine calls 
 
 ### Search
 `search`, and the relevant notes `context` returns, rank notes best match first. With a Postgres database configured, the server keeps a search index there. Each note is split at its headings, its name, aliases and frontmatter count for more than its body, and its `[[links]]` are recorded. A note is indexed again only when its file changes, so edits made in Obsidian show up too (within `SB_LISTING_TTL_SECONDS`). Ranking works like this:
-- Rare words count for more than common ones. English words are stemmed ("launches" finds "launch"); other languages match as written.
+- Rare words count for more than common ones. English words are stemmed ("launches" finds "launch"); other languages match as written, except that accents are optional ("Zoe" finds "Zoë").
 - A note whose name or alias is the whole query comes first, and notes named in the query get a boost.
 - Notes many others link to, and recently updated notes, get small boosts. Notes in `Archive/` rank lower.
 
@@ -77,7 +77,7 @@ To check that a change to search actually helps, `second-brain-eval` scores keyw
 uv run second-brain-eval examples/search-evals.yaml --database-url postgresql://localhost/scratch
 ```
 
-Keep cases about your own notes in a vault note, in a `yaml` code block, and run it with `--note "<note name>"`. See [`evals.py`](src/second_brain/evals.py) for the format.
+Keep cases about your own notes in a vault note, in a `yaml` code block, and run it with `--note "<note name>"` (that note is left out of its own results). See [`evals.py`](src/second_brain/evals.py) for the format.
 
 ## Vault format
 PARA folders plus `People/`, `Organizations/`, `Meetings/`, `Daily/` and `00-Inbox/`. YAML frontmatter on every note, and `[[wikilinks]]` by bare name. See [`examples/vault`](examples/vault) (all fictional): copy it to start your own vault, and edit its `CLAUDE.md` to change the rules Claude follows.

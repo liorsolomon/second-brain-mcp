@@ -5,10 +5,11 @@ dropped and rebuilt from storage at any time.
 
 Indexing: each note becomes one chunk for its name, aliases and frontmatter, plus one chunk per
 heading section of its body. Each chunk gets a weighted tsvector: name and aliases A, frontmatter B,
-heading C, text D. Contact fields and dates are left out, and email addresses are masked. The note's
-outgoing [[links]] are stored too. `sync` compares each note's storage version (S3 ETag, local
-mtime and size) with the one it was indexed at, so only notes that changed are indexed again,
-including edits made outside the server, such as in Obsidian.
+heading C, text D. Contact fields and dates are left out, and email addresses are masked. Accents
+are dropped, here and in queries, so "Zoe" finds "Zoë". The note's outgoing [[links]] are stored too.
+`sync` compares each note's storage version (S3 ETag, local mtime and size) with the one it was
+indexed at, so only notes that changed are indexed again, including edits made outside the server,
+such as in Obsidian.
 
 Ranking (`score`) is BM25-like. For each query term it takes the note's best-matching chunk, weights
 that by how rare the term is across the vault, and sums over the terms. Then:
@@ -25,6 +26,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -37,12 +39,16 @@ log = logging.getLogger("second_brain.index")
 
 # Part of every stored version: bump it when chunking or tsvector building changes, and every note
 # is indexed again on the next sync.
-INDEX_VERSION = "1"
+INDEX_VERSION = "2"
 MAX_CHUNK_CHARS = 2000
 MAX_TERMS = 16
 # Frontmatter that isn't worth searching (bookkeeping and dates) or shouldn't sit in a second copy
 # outside the vault (contact details).
 SKIP_META = frozenset({"type", "status", "created", "updated", "date", "last_contact", "follow_up", *CONTACT_FIELDS})
+# How much a match counts by where it is, in Postgres order {D, C, B, A}: text, heading, frontmatter,
+# name and aliases. Text needs most of a name's weight: with much less, a common word in some title
+# outranks a rare word in the right note. With as much, long notes win too often.
+RANK_WEIGHTS = [0.6, 0.7, 0.8, 1.0]
 MENTION_BOOST = 1.5
 BACKLINK_BOOST = 0.1  # x (1 + this * ln(1 + notes linking here))
 RECENCY_BOOST = 0.2  # up to +20% for a note updated today, halving every RECENCY_HALF_LIFE_DAYS
@@ -61,6 +67,10 @@ BOLD_RE = re.compile(r"\*\*|__")
 PUNCT_RE = re.compile(r"[^\w\s]+")
 # URL schemes aren't content: "https://www.example.com" is indexed as "example com".
 URL_SCHEME_RE = re.compile(r"\b(?:https?|ftp)://(?:www\.)?", re.I)
+# Letters that Unicode doesn't decompose into a base letter and an accent.
+PLAIN_LETTERS = str.maketrans(
+    {"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE"}
+)
 TERM_RE = re.compile(r"\w+")
 LEXEME_RE = re.compile(r"\w+")
 
@@ -98,10 +108,9 @@ INSERT INTO search_chunks (path, ord, heading, text, tsv) VALUES (%s, %s, %s, %s
 """
 INSERT_LINK = "INSERT INTO search_links (src, dst) VALUES (%s, %s)"
 # One row per (note, query term) the note matches: the term's best rank over the note's chunks.
-# ts_rank weights are in Postgres order {D, C, B, A}: text, heading, frontmatter, name and aliases.
 RANK_SQL = """
 WITH t AS (SELECT q::tsquery AS q, i FROM unnest(%s::text[]) WITH ORDINALITY AS u (q, i))
-SELECT c.path, t.i, max(ts_rank('{0.1, 0.3, 0.5, 1.0}', c.tsv, t.q, 1))
+SELECT c.path, t.i, max(ts_rank(%s::float4[], c.tsv, t.q, 1))
 FROM t JOIN search_chunks c ON c.tsv @@ t.q
 GROUP BY c.path, t.i
 """
@@ -191,8 +200,16 @@ def chunk_note(note: Note) -> list[Chunk]:
     return chunks
 
 
+def fold_accents(text: str) -> str:
+    """Text without accents or other combining marks: "Zoë Łukasz" becomes "Zoe Lukasz"."""
+    if text.isascii():
+        return text
+    decomposed = unicodedata.normalize("NFD", text.translate(PLAIN_LETTERS))
+    return unicodedata.normalize("NFC", "".join(c for c in decomposed if not unicodedata.combining(c)))
+
+
 def _tokens(text: str) -> str:
-    return PUNCT_RE.sub(" ", URL_SCHEME_RE.sub(" ", text))
+    return PUNCT_RE.sub(" ", URL_SCHEME_RE.sub(" ", fold_accents(text)))
 
 
 def terms(query: str) -> list[str]:
@@ -377,7 +394,7 @@ class SearchIndex:
         if not queries:
             return []
         matches: dict[str, dict[int, float]] = {}
-        for path, i, rank in conn.execute(RANK_SQL, (queries,)):
+        for path, i, rank in conn.execute(RANK_SQL, (queries, RANK_WEIGHTS)):
             matches.setdefault(path, {})[i] = float(rank)
         scores, exact = score(matches, notes, self._inlinks or {}, query, vault.today())
         ranked = sorted(

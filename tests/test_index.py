@@ -160,6 +160,18 @@ def test_eval_cli_keyword_only(vault_dir, monkeypatch, capsys):
     assert "keyword" in out and "index" not in out.split("\n")[2]
 
 
+def test_eval_case_note_is_left_out_of_its_own_results(vault_dir, monkeypatch, capsys):
+    # The note holds every query word for word, so keyword search ranks it first for all of them.
+    cases = "- query: quilting zebra\n  expect: [Dana Rivers]\n- query: Dana Rivers\n  expect: [Dana Rivers]\n"
+    (vault_dir / "Projects" / "Search Evals.md").write_text(f"# Search Evals\n\n```yaml\n{cases}```\n")
+    monkeypatch.setenv("SB_VAULT_PATH", str(vault_dir))
+    assert main(["--note", "Search Evals", "--keyword-only", "-k", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "'quilting zebra': expected Dana Rivers; got nothing" in out
+    assert "got Search Evals" not in out
+    assert "0.50" in out  # the other case still gets its full k results
+
+
 # --------------------------------------------------------------------------- server wiring (no database)
 
 
@@ -260,6 +272,35 @@ def test_ranking_filters_and_stemming(vault, index):
     assert index.query(vault, "the of and") == []
     hit = index.query(vault, "marathons")[0]
     assert hit.name == "Dana Rivers" and "marathons" in hit.snippet and hit.type == "person"
+
+
+@postgres
+def test_rare_word_in_the_text_beats_common_word_in_titles(vault, index):
+    vault.create(
+        "Areas/Home",
+        "Balcony Garden Notes",
+        {"type": "area-note"},
+        "# Balcony Garden Notes\n\n## Watering\nTwice a week, more in July.\n\n"
+        "## Pests\nAphids on the pepper plants. Spray soapy water every few days until they are gone.\n",
+    )
+    for name in ("Kitchen renovation plan and budget for spring", "Team offsite plan with travel and hotel options"):
+        vault.create("Projects/Plans", name, {"type": "project"}, f"# {name}\n\nSteps taken and what is left.\n")
+    # Enough other notes for "plan" to be a common word and "aphids" a rare one.
+    for i in range(60):
+        text = "Changed the plan again." if i % 4 == 0 else "Nothing to report. Dana asked about the renovation."
+        vault.create("Resources/Notes", f"Week {i}", {"type": "resource"}, f"# Week {i}\n\n{text}\n")
+    assert names(index.query(vault, "plan for the aphids"))[0] == "Balcony Garden Notes"
+    # A title match still beats passing mentions in the text.
+    assert names(index.query(vault, "renovation"))[0] == "Kitchen renovation plan and budget for spring"
+
+
+@postgres
+def test_accents_are_optional(vault, people, index):
+    people.upsert("Zoë Müller", notes="Runs the Kraków office with Łukasz.")
+    for query in ("Zoe Muller", "Zoë Müller", "Zoe\u0308 Mu\u0308ller", "krakow", "Kraków", "lukasz"):
+        hits = index.query(vault, query)
+        assert names(hits)[0] == "Zoë Müller", query
+    assert "Kraków" in index.query(vault, "krakow")[0].snippet  # shown as written
 
 
 @postgres
