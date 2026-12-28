@@ -11,8 +11,9 @@ A case file is a YAML list. Each case is a query and the notes a good search sho
       expect: [2026-01-05 Robot Launch kickoff]
       type: meeting        # optional, as in the search tool; so is `tag`
 
-In a vault note, put that list in a ```yaml code block. Cases about your real notes belong in your
-vault, never in this repo.
+In a vault note, put that list in a ```yaml code block. That note is left out of the results, since it
+contains every query word for word. Cases about your real notes belong in your vault, never in this
+repo.
 
 For each method (keyword search, and the index when a database is configured) it reports:
 - hit@1: how often the first result is an expected note;
@@ -36,7 +37,7 @@ import yaml
 
 from .config import Settings
 from .index import SearchIndex
-from .vault import Note, Vault
+from .vault import Note, SearchHit, Vault
 
 YAML_BLOCK_RE = re.compile(r"```ya?ml[^\n]*\n(.*?)```", re.S)
 
@@ -144,15 +145,24 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     vault = Vault(build_storage(settings), listing_ttl=3600)
+    case_note = None  # path of the note holding the cases
     try:
-        cases = parse_cases(Path(args.cases).read_text()) if args.cases else cases_from_note(vault.require(args.note))
+        if args.note:
+            note = vault.require(args.note)
+            case_note, cases = note.path, cases_from_note(note)
+        else:
+            cases = parse_cases(Path(args.cases).read_text())
         cases = canonical(vault, cases)
     except (OSError, ValueError) as e:
         print(f"second-brain-eval: {e}", file=sys.stderr)
         return 2
 
+    def names(hits: list[SearchHit]) -> list[str]:
+        return [h.name for h in hits if h.path != case_note]
+
+    # One extra result, so there are still k without the case note; `evaluate` keeps the first k.
     def keyword(c: Case) -> list[str]:
-        return [h.name for h in vault.search(c.query, args.k, c.type, c.tag)]
+        return names(vault.search(c.query, args.k + 1, c.type, c.tag))
 
     methods: dict[str, Callable[[Case], list[str]]] = {"keyword": keyword}
     url = args.database_url or (settings.database_url.get_secret_value() if settings.database_url else None)
@@ -161,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         idx = index
 
         def ranked(c: Case) -> list[str]:
-            return [h.name for h in idx.query(vault, c.query, args.k, c.type, c.tag)]
+            return names(idx.query(vault, c.query, args.k + 1, c.type, c.tag))
 
         methods["index"] = ranked
     try:
